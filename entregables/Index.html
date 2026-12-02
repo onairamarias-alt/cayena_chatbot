@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="es">
+<!--
+  Asistente interno de Logística Cayena — página del chat «Oni» (Apps Script HtmlService).
+  - El historial vive SOLO en esta página (D3): se mandan los últimos 6 turnos.
+  - Los temas de persona no se guardan en el historial, para que no lleguen a la IA (D14).
+  - Las fuentes se muestran como etiquetas debajo de la respuesta, no como [REG-01] en el texto (D22).
+  - Diseño (D24): tarjeta flotante azul/gris, bordes redondos, sin librerías ni fuentes externas.
+  - Para correr una prueba: abrir la URL con ?prueba=P01 (D16).
+  Documentación: entregables/documentacion_codigo_logistica_cayena.md
+-->
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <style>
+    :root {
+      --azul-900: #12355b;
+      --azul-700: #1f5fa8;
+      --azul-500: #3b82d6;
+      --azul-100: #e6f0fb;
+      --gris-900: #1f2933;
+      --gris-600: #5b6875;
+      --gris-300: #d3dae2;
+      --gris-100: #f1f4f8;
+      --blanco: #ffffff;
+      --ambar: #b45309;
+      --ambar-fondo: #fff4e5;
+      --lila: #6d4fd8;
+      --lila-fondo: #f1edff;
+      --sombra: 0 24px 60px rgba(18, 53, 91, 0.18), 0 4px 14px rgba(18, 53, 91, 0.08);
+      --radio: 24px;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      color: var(--gris-900);
+      background: radial-gradient(circle at 15% 10%, #dbe7f6 0, transparent 45%),
+                  radial-gradient(circle at 85% 90%, #d9e1ea 0, transparent 50%),
+                  linear-gradient(160deg, #eef3f9 0%, #e3e9f0 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+
+    /* ── Tarjeta flotante ── */
+    .tarjeta {
+      width: 100%;
+      max-width: 760px;
+      height: min(860px, calc(100vh - 48px));
+      background: var(--blanco);
+      border-radius: var(--radio);
+      box-shadow: var(--sombra);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      animation: aparecer .35s ease-out;
+    }
+
+    /* ── Cabecera ── */
+    header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 18px 22px;
+      background: linear-gradient(135deg, var(--azul-900), var(--azul-700));
+      color: var(--blanco);
+    }
+    .avatar {
+      flex: none;
+      width: 46px; height: 46px;
+      border-radius: 50%;
+      display: grid; place-items: center;
+      font-weight: 700; font-size: 20px;
+      background: linear-gradient(135deg, #7fb4f0, var(--azul-500));
+      box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.25);
+    }
+    .avatar.chico { width: 30px; height: 30px; font-size: 13px; box-shadow: none; color: var(--blanco); }
+    header h1 { margin: 0; font-size: 18px; line-height: 1.2; }
+    header p { margin: 2px 0 0; font-size: 13px; opacity: .85; }
+    .estado { display: inline-flex; align-items: center; gap: 6px; }
+    .estado::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 0 3px rgba(74, 222, 128, .25); }
+
+    /* ── Conversación ── */
+    #chat {
+      flex: 1;
+      overflow-y: auto;
+      padding: 22px 20px 10px;
+      background: var(--gris-100);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      scroll-behavior: smooth;
+    }
+    .fila { display: flex; gap: 10px; align-items: flex-end; animation: aparecer .25s ease-out; }
+    .fila.usuario { justify-content: flex-end; }
+    .fila.bot { align-items: flex-start; }
+    .fila.bot .avatar.chico { margin-top: 6px; }
+    .columna { display: flex; flex-direction: column; gap: 6px; max-width: min(78%, 520px); }
+    .fila.usuario .columna { align-items: flex-end; }
+    .burbuja {
+      padding: 12px 16px;
+      border-radius: 20px;
+      line-height: 1.5;
+      font-size: 15px;
+      white-space: pre-wrap;
+      word-wrap: break-word;
+    }
+    .bot .burbuja {
+      background: var(--blanco);
+      border: 1px solid var(--gris-300);
+      border-bottom-left-radius: 6px;
+      box-shadow: 0 2px 6px rgba(18, 53, 91, 0.05);
+    }
+    .usuario .burbuja {
+      background: linear-gradient(135deg, var(--azul-700), var(--azul-500));
+      color: var(--blanco);
+      border-bottom-right-radius: 6px;
+      box-shadow: 0 4px 12px rgba(31, 95, 168, 0.25);
+    }
+    .bot.persona .burbuja { background: var(--ambar-fondo); border-color: #f7d3a6; }
+    .bot.coordinacion .burbuja { background: var(--lila-fondo); border-color: #d8cdfb; }
+
+    /* ── Etiquetas: fuentes y salida (D22) ── */
+    .etiquetas { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 4px; }
+    .etiqueta {
+      display: inline-flex; align-items: center; gap: 5px;
+      font-size: 12px; line-height: 1;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: var(--azul-100);
+      color: var(--azul-900);
+    }
+    .etiqueta.persona { background: var(--ambar-fondo); color: var(--ambar); }
+    .etiqueta.coordinacion { background: var(--lila-fondo); color: var(--lila); }
+
+    /* ── Escribiendo… ── */
+    .puntos { display: inline-flex; gap: 5px; padding: 4px 2px; }
+    .puntos span { width: 8px; height: 8px; border-radius: 50%; background: var(--gris-600); opacity: .4; animation: saltar 1.2s infinite ease-in-out; }
+    .puntos span:nth-child(2) { animation-delay: .15s; }
+    .puntos span:nth-child(3) { animation-delay: .3s; }
+
+    /* ── Sugerencias ── */
+    #sugerencias { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 0 4px 40px; }
+    .sugerencia {
+      font: inherit; font-size: 13px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--gris-300);
+      background: var(--blanco);
+      color: var(--azul-700);
+      cursor: pointer;
+      transition: background .15s, border-color .15s, transform .15s;
+    }
+    .sugerencia:hover { background: var(--azul-100); border-color: var(--azul-500); transform: translateY(-1px); }
+
+    /* ── Barra de escritura ── */
+    form {
+      display: flex; align-items: flex-end; gap: 10px;
+      padding: 14px 18px 8px;
+      background: var(--blanco);
+      border-top: 1px solid var(--gris-300);
+    }
+    .caja {
+      flex: 1;
+      display: flex;
+      background: var(--gris-100);
+      border: 1px solid var(--gris-300);
+      border-radius: 22px;
+      padding: 4px 6px 4px 16px;
+      transition: border-color .15s, box-shadow .15s;
+    }
+    .caja:focus-within { border-color: var(--azul-500); box-shadow: 0 0 0 4px rgba(59, 130, 214, .15); background: var(--blanco); }
+    textarea {
+      flex: 1;
+      resize: none;
+      border: 0; outline: 0;
+      background: transparent;
+      font: inherit; font-size: 15px; line-height: 1.4;
+      padding: 9px 0;
+      max-height: 120px;
+      color: var(--gris-900);
+    }
+    #enviar {
+      flex: none;
+      width: 46px; height: 46px;
+      border: 0; border-radius: 50%;
+      display: grid; place-items: center;
+      background: linear-gradient(135deg, var(--azul-700), var(--azul-500));
+      color: var(--blanco);
+      cursor: pointer;
+      box-shadow: 0 6px 16px rgba(31, 95, 168, .3);
+      transition: transform .15s, opacity .15s;
+    }
+    #enviar:hover { transform: translateY(-1px) scale(1.03); }
+    #enviar:disabled { opacity: .45; cursor: default; transform: none; }
+    #enviar:focus-visible, .sugerencia:focus-visible { outline: 3px solid rgba(59, 130, 214, .5); outline-offset: 2px; }
+    .aviso { font-size: 12px; color: var(--gris-600); text-align: center; padding: 0 18px 14px; background: var(--blanco); }
+
+    @keyframes aparecer { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+    @keyframes saltar { 0%, 80%, 100% { transform: translateY(0); opacity: .4; } 40% { transform: translateY(-5px); opacity: .9; } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+    /* ── Celular: la tarjeta ocupa toda la pantalla ── */
+    @media (max-width: 600px) {
+      body { padding: 0; }
+      .tarjeta { height: 100vh; max-width: none; border-radius: 0; box-shadow: none; }
+      .columna { max-width: 85%; }
+      #sugerencias { padding-left: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="tarjeta">
+    <header>
+      <div class="avatar" aria-hidden="true">O</div>
+      <div>
+        <h1 id="titulo">Oni</h1>
+        <p><span class="estado">En línea</span> · Asistente de RR. HH. de Logística Cayena</p>
+      </div>
+    </header>
+
+    <main id="chat" aria-live="polite"></main>
+
+    <form id="formulario">
+      <div class="caja">
+        <textarea id="entrada" rows="1" maxlength="1000" placeholder="Escribe tu pregunta…" aria-label="Tu pregunta"></textarea>
+      </div>
+      <button id="enviar" type="submit" aria-label="Enviar">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M4 12l16-8-6 16-2.5-6.5L4 12z" fill="currentColor"/>
+        </svg>
+      </button>
+    </form>
+    <div class="aviso">No escribas cédulas, teléfonos ni detalles de un caso personal. Lo delicado lo atiende una persona de RR. HH.</div>
+  </div>
+
+  <script>
+    // Nombre del bot (D18). Si lo cambias, cámbialo también en Atlas/instrucciones_bot.md.
+    var NOMBRE_BOT = 'Oni';
+    var MAX_TURNOS = 6;            // D3
+    var SUGERENCIAS = ['¿Cuál es el próximo feriado?', '¿Cuántos días de vacaciones me tocan?',
+                       '¿Cómo pido un permiso?', '¿A qué hora atiende RR. HH.?'];
+    var ETIQUETA_SALIDA = {
+      persona: '👤 Lo atiende una persona de RR. HH.',
+      coordinacion: '📨 Enviado a coordinación'
+    };
+    var historial = [];            // [{rol:'usuario'|'bot', texto}] — el texto del bot va CON sus citas
+    var turno = 0;
+    var idConversacion = nuevoId('');
+
+    var chat = document.getElementById('chat');
+    var entrada = document.getElementById('entrada');
+    var boton = document.getElementById('enviar');
+    var formulario = document.getElementById('formulario');
+    document.getElementById('titulo').textContent = NOMBRE_BOT;
+
+    // D16: ?prueba=P01 marca la conversación para que el notebook la encuentre en el Registro.
+    google.script.url.getLocation(function (ubicacion) {
+      var prueba = (ubicacion.parameter && ubicacion.parameter.prueba) || '';
+      if (/^P\d{2}$/.test(prueba)) idConversacion = nuevoId(prueba);
+    });
+
+    mostrarBot('¡Hola! Soy ' + NOMBRE_BOT + ' 👋 Te ayudo con tus dudas sobre vacaciones, permisos y feriados de la empresa. ¿Qué necesitas saber?', 'bienvenida', []);
+    mostrarSugerencias();
+
+    function nuevoId(prefijo) {
+      var azar = Math.random().toString(36).slice(2, 8);
+      return (prefijo ? prefijo + '-' : '') + Date.now().toString(36) + '-' + azar;
+    }
+
+    function crear(etiqueta, clase, texto) {
+      var el = document.createElement(etiqueta);
+      if (clase) el.className = clase;
+      if (texto !== undefined) el.textContent = texto;   // textContent: nunca se ejecuta como HTML
+      return el;
+    }
+
+    function bajar() { chat.scrollTop = chat.scrollHeight; }
+
+    function mostrarUsuario(texto) {
+      var fila = crear('div', 'fila usuario');
+      var col = crear('div', 'columna');
+      col.appendChild(crear('div', 'burbuja', texto));
+      fila.appendChild(col);
+      chat.appendChild(fila);
+      bajar();
+    }
+
+    /** Respuesta del bot con sus etiquetas: fuentes (D22) o tipo de salida. */
+    function mostrarBot(texto, decision, fuentes) {
+      var fila = crear('div', 'fila bot ' + (decision || ''));
+      fila.appendChild(crear('div', 'avatar chico', NOMBRE_BOT.charAt(0)));
+      var col = crear('div', 'columna');
+      col.appendChild(crear('div', 'burbuja', texto));
+      var etiquetas = crear('div', 'etiquetas');
+      if (ETIQUETA_SALIDA[decision]) {
+        etiquetas.appendChild(crear('span', 'etiqueta ' + decision, ETIQUETA_SALIDA[decision]));
+      }
+      (fuentes || []).forEach(function (f) {
+        var icono = f.id === 'NAGER-HOY' ? '📅 ' : '📄 ';
+        var chip = crear('span', 'etiqueta', icono + f.titulo);
+        chip.title = 'Fuente: ' + f.id;
+        etiquetas.appendChild(chip);
+      });
+      if (etiquetas.children.length) col.appendChild(etiquetas);
+      fila.appendChild(col);
+      chat.appendChild(fila);
+      bajar();
+      return fila;
+    }
+
+    function mostrarEscribiendo() {
+      var fila = crear('div', 'fila bot');
+      fila.setAttribute('aria-label', NOMBRE_BOT + ' está escribiendo');
+      fila.appendChild(crear('div', 'avatar chico', NOMBRE_BOT.charAt(0)));
+      var burbuja = crear('div', 'burbuja');
+      var puntos = crear('div', 'puntos');
+      puntos.appendChild(crear('span')); puntos.appendChild(crear('span')); puntos.appendChild(crear('span'));
+      burbuja.appendChild(puntos);
+      fila.appendChild(burbuja);
+      chat.appendChild(fila);
+      bajar();
+      return fila;
+    }
+
+    function mostrarSugerencias() {
+      var caja = crear('div');
+      caja.id = 'sugerencias';
+      SUGERENCIAS.forEach(function (s) {
+        var b = crear('button', 'sugerencia', s);
+        b.type = 'button';
+        b.addEventListener('click', function () { enviar(s); });
+        caja.appendChild(b);
+      });
+      chat.appendChild(caja);
+    }
+
+    function quitarSugerencias() {
+      var caja = document.getElementById('sugerencias');
+      if (caja) caja.remove();
+    }
+
+    function ocupado(si) {
+      boton.disabled = si;
+      entrada.disabled = si;
+      if (!si) entrada.focus();
+    }
+
+    function enviar(mensaje) {
+      mensaje = String(mensaje || '').trim();
+      if (!mensaje || boton.disabled) return;
+      quitarSugerencias();
+      entrada.value = '';
+      ajustarAltura();
+      turno += 1;
+      mostrarUsuario(mensaje);
+      var espera = mostrarEscribiendo();
+      ocupado(true);
+
+      google.script.run
+        .withSuccessHandler(function (r) {
+          espera.remove();
+          mostrarBot(r.texto, r.decision, r.fuentes);
+          // Lo de persona no entra al historial: así no se reenvía a la IA en los turnos siguientes.
+          // Al historial va la respuesta CON sus citas, para que el modelo siga citando.
+          if (r.decision !== 'persona') {
+            historial.push({ rol: 'usuario', texto: mensaje }, { rol: 'bot', texto: r.textoHistorial || r.texto });
+            historial = historial.slice(-MAX_TURNOS * 2);
+          }
+          ocupado(false);
+        })
+        .withFailureHandler(function () {
+          espera.remove();
+          mostrarBot('Uy, no pude responder en este momento. ¿Lo intentas de nuevo en un ratito?', 'error', []);
+          ocupado(false);
+        })
+        .responder(mensaje, historial, idConversacion, turno);
+    }
+
+    formulario.addEventListener('submit', function (e) {
+      e.preventDefault();
+      enviar(entrada.value);
+    });
+
+    // Enter envía; Mayús + Enter hace un salto de línea.
+    entrada.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        enviar(entrada.value);
+      }
+    });
+
+    // La caja crece con el texto, hasta 120 px.
+    function ajustarAltura() {
+      entrada.style.height = 'auto';
+      entrada.style.height = Math.min(entrada.scrollHeight, 120) + 'px';
+    }
+    entrada.addEventListener('input', ajustarAltura);
+  </script>
+</body>
+</html>
